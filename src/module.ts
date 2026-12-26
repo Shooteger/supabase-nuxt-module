@@ -2,11 +2,12 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import { defu } from 'defu'
 import { relative } from 'pathe'
-import { defineNuxtModule, addPlugin, createResolver, addTemplate, useLogger, addImportsDir, extendViteConfig } from '@nuxt/kit'
+import { defineNuxtModule, addPlugin, addServerHandler, addServerPlugin, createResolver, addTemplate, useLogger, addImportsDir, extendViteConfig } from '@nuxt/kit'
 import * as kit from '@nuxt/kit'
 import type { CookieOptions } from 'nuxt/app'
 import type { SupabaseClientOptions } from '@supabase/supabase-js'
 import type { NitroConfig, NitroRouteConfig } from 'nitropack'
+import { defaultCookiePrefix } from './runtime/utils/cookie-prefix'
 import type { MfaOptions, RedirectOptions } from './types'
 
 export * from './types'
@@ -234,8 +235,7 @@ export default defineNuxtModule<ModuleOptions>({
     else {
       try {
         // Use the default storage key as defined by the supabase-js client if no cookiePrefix is set.
-        // Source: https://github.com/supabase/supabase-js/blob/3316f2426d7c2e5babaab7ddc17c30bfa189f500/src/SupabaseClient.ts#L86
-        const defaultStorageKey = `sb-${new URL(finalUrl).hostname.split('.')[0]}-auth-token`
+        const defaultStorageKey = defaultCookiePrefix(finalUrl)
         const currentPrefix = nuxt.options.runtimeConfig.public.supabase.cookiePrefix
         nuxt.options.runtimeConfig.public.supabase.cookiePrefix = currentPrefix || defaultStorageKey
       }
@@ -330,6 +330,8 @@ export default defineNuxtModule<ModuleOptions>({
       nitro2: nitro2Adapter,
     }) ?? nitro2Adapter
     nuxt.options.alias['#supabase/server-adapter'] = serverAdapter
+    addServerHandler({ middleware: true, handler: resolve('./runtime/server/middleware/isr') })
+    addServerPlugin(resolve(`./runtime/server/plugins/${serverAdapter === nitro2Adapter ? 'isr-nitro2' : 'isr-nitro3'}`))
     // Nitro v3 dev otherwise loads the `module` build of `@supabase/ssr`, which Node cannot import
     if (serverAdapter !== nitro2Adapter) {
       nuxt.options.build.transpile.push('@supabase/ssr')
@@ -374,7 +376,7 @@ export default defineNuxtModule<ModuleOptions>({
           try {
             // resolvePath is used to minify user input error.
             const path = await resolvePath(options.types)
-            const typesPath = await resolvePath('~~/.nuxt/types/') // this is the default path for nuxt types
+            const typesPath = resolve(nuxt.options.buildDir, 'types')
 
             if (fs.existsSync(path)) {
               // Make the path relative to the "types" directory.
@@ -383,7 +385,7 @@ export default defineNuxtModule<ModuleOptions>({
             else {
               logger.warn(
                 `Database types configured at "${options.types}" but file not found at "${path}". `
-                + `Using "Database = unknown".`,
+                + `Using "Database = any".`,
               )
             }
           }
@@ -392,7 +394,7 @@ export default defineNuxtModule<ModuleOptions>({
           }
         }
 
-        return `export type Database = unknown`
+        return `export type Database = any`
       },
     })
 
